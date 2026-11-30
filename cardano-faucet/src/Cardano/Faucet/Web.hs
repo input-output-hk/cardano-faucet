@@ -1,18 +1,38 @@
 {-# LANGUAGE FlexibleInstances #-}
 {-# LANGUAGE GADTs #-}
 {-# LANGUAGE KindSignatures #-}
-{-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE MultiParamTypeClasses #-}
 {-# LANGUAGE NamedFieldPuns #-}
 {-# OPTIONS_GHC -Wno-orphans #-}
 
-module Cardano.Faucet.Web (userAPI, server, SiteVerifyRequest (..), checkRateLimits) where
+module Cardano.Faucet.Web (
+  FaucetApi,
+  faucetApi,
+  faucetServer,
+
+  -- * Re-exports
+  SiteVerifyRequest (..),
+  checkRateLimits,
+
+  -- * Handlers
+  handleSendMoney,
+  handleMetrics,
+  handleDelegateStake,
+  handleStaticFile,
+  handleMintCoins,
+
+  -- * Utilities
+  getCorsReply,
+  pickIp,
+  logRejectedApiKey,
+  logError,
+) where
 
 import Cardano.Address.Derivation (Depth (PolicyK), XPrv)
 import Cardano.Address.Style.Shelley (Shelley, getKey)
 import Cardano.Api hiding (Header)
-import Cardano.Api.Experimental.Certificate (PoolId)
 import Cardano.Api.Compatible.Certificate qualified as CompatCert
+import Cardano.Api.Experimental.Certificate (PoolId)
 import Cardano.Api.Experimental.Tx qualified as Exp
 import Cardano.Api.Ledger qualified as L
 import Cardano.CLI.Type.Common
@@ -44,7 +64,7 @@ import Cardano.Faucet.Types (
   toPaymentSigningKey,
  )
 import Cardano.Faucet.Utils (computeUtxoStats, findUtxoOfSize, prettyFriendlyTx)
-import Cardano.Faucet.Web.Auth (checkRateLimits, ApiKeyProtected, decideBetweenKeyAndCaptcha)
+import Cardano.Faucet.Web.Auth (ApiKeyProtected, checkRateLimits, decideBetweenKeyAndCaptcha)
 import Cardano.Prelude hiding ((%))
 import Control.Concurrent.STM (TMVar, putTMVar, readTMVar, takeTMVar, writeTQueue)
 import Data.Aeson (eitherDecode)
@@ -62,15 +82,15 @@ import Network.Socket (SockAddr (SockAddrInet, SockAddrInet6))
 import Protolude (print)
 import Servant
 
-instance FromHttpApiData PoolId where
-  parseUrlPiece input = either (Left . T.pack) Right $ eitherDecode (LBS.fromStrict $ encodeUtf8 $ "\"" <> input <> "\"")
-
-data HTML
-instance Accept HTML where
-  contentType _ = "text" // "html" /: ("charset", "utf-8")
-
-instance MimeRender HTML Text where
-  mimeRender _ = LT.encodeUtf8 . LT.fromStrict
+type FaucetApi =
+  SendMoneyUrl
+    :<|> SendMoneyQuery
+    :<|> Metrics
+    :<|> DelegateStakeUrl
+    :<|> DelegateStakeQuery
+    :<|> GetSiteKey
+    :<|> GetBasicFaucet
+    :<|> MintCoins
 
 type SendMoneyUrl =
   "send-money"
@@ -96,6 +116,10 @@ type DelegateStakeQuery =
     :> QueryParam' '[Required] "poolid" PoolId
     :> ApiKeyProtected (Get '[JSON] (Headers '[Header "Access-Control-Allow-Origin" Text] DelegationReply))
 
+type GetSiteKey = "get-site-key" :> Get '[PlainText] Text
+
+type GetBasicFaucet = "basic-faucet" :> Get '[HTML] Text
+
 type MintCoins =
   "mint-many"
     :> QueryParam' '[Required] "address" Text
@@ -104,30 +128,38 @@ type MintCoins =
     :> QueryParam' '[Required] "tokens_per_utxo" Integer
     :> Get '[JSON] (Either FaucetWebError ())
 
-type GetSiteKey = "get-site-key" :> Get '[PlainText] Text
+data HTML
 
-type GetBasicFaucet = "basic-faucet" :> Get '[HTML] Text
+data MetricValue = MetricValueInt Integer | MetricValueFloat Float | MetricValueStr Text
+  deriving (Show)
 
--- faucet root dir
-type RootDir =
-  SendMoneyUrl
-    :<|> SendMoneyQuery
-    :<|> Metrics
-    :<|> DelegateStakeUrl
-    :<|> DelegateStakeQuery
-    :<|> GetSiteKey
-    :<|> GetBasicFaucet
-    :<|> MintCoins
+data Metric = Metric (Map Text MetricValue) Text MetricValue deriving (Show)
 
-userAPI :: Proxy RootDir
-userAPI = Proxy
+data TokenState = TokenState
+  { tsAssetId :: AssetId
+  , tsPolicyId :: PolicyId
+  , tsPolicySKey :: SigningKey PaymentExtendedKey
+  , tsScript :: Script SimpleScript'
+  }
 
-server ::
+instance Accept HTML where
+  contentType _ = "text" // "html" /: ("charset", "utf-8")
+
+instance MimeRender HTML Text where
+  mimeRender _ = LT.encodeUtf8 . LT.fromStrict
+
+instance FromHttpApiData PoolId where
+  parseUrlPiece input = either (Left . T.pack) Right $ eitherDecode (LBS.fromStrict $ encodeUtf8 $ "\"" <> input <> "\"")
+
+faucetApi :: Proxy FaucetApi
+faucetApi = Proxy
+
+faucetServer ::
   ShelleyBasedEra era ->
   FaucetState era ->
   Text ->
-  Server RootDir
-server era faucetState indexHtml =
+  Server FaucetApi
+faucetServer era faucetState indexHtml =
   handleSendMoney era faucetState
     :<|> handleSendMoney era faucetState
     :<|> handleMetrics faucetState
@@ -139,122 +171,92 @@ server era faucetState indexHtml =
   where
     site_key_reply = sformat ("site_key = \"" % st % "\";") $ unSiteKey $ fcfRecaptchaSiteKey $ fsConfig faucetState
 
-handleStaticFile :: Text -> Servant.Handler Text
-handleStaticFile = pure
-
--- takes a TMVar of used and unused stake kets
--- atomically pops one off the unused list, adds it to the used list, and returns the popped key
-getKeyToDelegate ::
-  TMVar ([(Word32, SigningKey StakeExtendedKey, StakeCredential)], [(Word32, L.Coin, PoolId)]) ->
-  PoolId ->
-  STM (SigningKey StakeExtendedKey, StakeCredential)
-getKeyToDelegate tmvar poolid = do
-  (availableKeys, usedKeys) <- takeTMVar tmvar
-  case (poolid `elem` map (\(_, _, p) -> p) usedKeys, availableKeys) of
-    (True, _) -> do
-      throwSTM FaucetWebErrorAlreadyDelegated
-    (False, []) -> do
-      throwSTM FaucetWebErrorStakeKeyNotFound
-    (False, (index, skey, vkey) : rest) -> do
-      putTMVar tmvar (rest, (index, 0, poolid) : usedKeys)
-      pure (skey, vkey)
-
--- checks if a given origin is in the whitelist, and if so, puts that origin in the header
-getCorsReply ::
-  [Text] -> Maybe Text -> (a -> Headers '[Header "Access-Control-Allow-Origin" Text] a)
-getCorsReply whitelist mOrigin = case mOrigin of
-  Nothing -> noHeader
-  (Just origin) -> if origin `elem` whitelist then addHeader origin else noHeader
-
-handleMintCoins ::
+handleSendMoney ::
   ShelleyBasedEra era ->
   FaucetState era ->
   Text ->
-  Integer ->
-  Integer ->
-  Integer ->
-  Servant.Handler (Either FaucetWebError ())
-handleMintCoins era fs@FaucetState {fsTxQueue} addr fee output_count tokens_per_utxo = do
-  liftIO $ runExceptT $ do
+  Maybe Text ->
+  Maybe Text ->
+  Maybe CaptchaToken ->
+  SockAddr ->
+  Maybe ForwardedFor ->
+  Maybe Text ->
+  Servant.Handler (Headers '[Header "Access-Control-Allow-Origin" Text] SendMoneyReply)
+handleSendMoney sbe fs@FaucetState {fsUtxoTMVar, fsPaymentSkey, fsTxQueue, fsConfig, fsRateLimitState} addr mType mApiKey mToken remoteip mForwardedFor mOrigin = do
+  let clientIP = pickIp mForwardedFor remoteip
+  eResult <- liftIO $ runExceptT $ do
     addressAny <- parseAddress addr
-    print addressAny
-    (signedTx, txid) <-
-      mintFreshTokens
-        era
-        fs
-        0
-        addressAny
-        (UnsafeAssetName "Testtoken")
-        tokens_per_utxo
-        output_count
-        (Fee $ L.Coin fee)
-    let prettyTx = prettyFriendlyTx era signedTx
-    liftIO $ atomically $ writeTQueue fsTxQueue (TxInMode era signedTx, prettyTx, txid)
-    pure ()
-
-{-test :: IO ()
-test = do
-  eResult <- runExceptT $ do
-    config <- parseConfig "/home/clever/iohk/cardano-world/sample-config.json"
-    rootK <- mnemonicToRootKey $ fcfMnemonic config
-    fsUtxoTMVar <- liftIO $ newEmptyTMVarIO
-    addressAny <- withExceptT (FaucetErrorTodo2 . show) $ parseAddress "addr_test1vq4p02j5rf5w69kldld0t9wt6fe2efvfhcxsk4qdhwm2pnglr5yaj"
+    mReply <- liftIO $ decideBetweenKeyAndCaptcha mType mApiKey mToken fsConfig
+    (key, limits) <- case mReply of
+      Just x -> pure x
+      Nothing -> do
+        liftIO $ logRejectedApiKey clientIP mApiKey
+        left FaucetWebErrorInvalidApiKey
     let
-      addr :: AddressInEra undefined
-      addr = anyAddressInShelleyBasedEra addressAny
-      txid = fromMaybe undefined $ decode "8452cb2be57a8389f20e4c48bfb6e3ce9b7c2e655b9675f96025339af905c0c3"
-      txout :: TxOut CtxUTxO era
-      txout = TxOut addr _ _ _
-      fakeUtxo :: Map TxIn (TxOut CtxUTxO era)
-      fakeUtxo = Map.singleton (TxIn txid $ TxIx 0) txout
-      fs = FaucetState
-        { fsRootKey = rootK
-        , fsUtxoTMVar = fsUtxoTMVar
-        , fsStakeTMVar = Prelude.error "stake mvar"
-        , fsNetwork = Testnet $ NetworkMagic 9
-        , fsTxQueue = Prelude.error "tx queue"
-        , fsPaymentSkey = Prelude.error "skey"
-        , fsPaymentVkey = Prelude.error "vkey"
-        , fsAcctKey = Prelude.error "acct key"
-        , fsConfig = config
-        , fsSendMoneyRateLimitState = undefined
-        , fsDelegationRateLimitState = undefined
-        , fsBucketSizes = Prelude.error "bucket size"
-        , fsOwnAddress = Prelude.error "own addr"
-        }
-    liftIO $ atomically $ putTMVar fsUtxoTMVar fakeUtxo
-    res <- withExceptT (FaucetErrorTodo2 . show) $ mintFreshTokens ShelleyEra fs 0x80000000 addressAny (AssetName "Testtoken") (Quantity 100)
-    print res
-    pure ()
+      limitFaucetValue = toFaucetValue limits
+      withoutMintedTokens = stripMintingTokens limitFaucetValue
+    -- identify the caller without disclosing the credential
+    putStrLn $
+      format
+        ("request from " % sh % " authorised by " % st % " for " % sh)
+        clientIP
+        (describeApiKey key)
+        limitFaucetValue
+    now <- liftIO getCurrentTime
+    result <- liftIO $ atomically $ do
+      let
+        maybeBumpLimitAndGetUtxo = do
+          limitResult <-
+            checkRateLimits
+              now
+              [RateLimitAddressCardano addressAny, RateLimitAddressNetwork (maskForRateLimit clientIP)]
+              key
+              (rlsSendMoney fsRateLimitState)
+              (akvRateLimits limits)
+          case limitResult of
+            RateLimitResultAllow -> do
+              txinout <- findUtxoOfSize fsUtxoTMVar withoutMintedTokens
+              pure $ Right txinout
+            RateLimitResultDeny waitPeriod -> throwSTM $ FaucetWebErrorRateLimitExeeeded waitPeriod (serialiseAddress addressAny)
+      -- findUtxoOfSize can use throwSTM to report an error, and undo the entire atomic action
+      catchSTM maybeBumpLimitAndGetUtxo $ pure . Left
+    txinout@(txin, txout) <- case result of
+      Left err -> left err
+      Right txinout -> pure txinout
+    (mintedValue, mintField, extraKeys) <- getOptionalMintOutput sbe fs limitFaucetValue
+    let
+      feeLovelace = L.Coin 200_000
+      txInValue = txoutToValue txout
+      valueUserShouldReceive = txInValue <> mintedValue <> negateValue (lovelaceToValue feeLovelace)
+      outputs :: [TxOutAnyEra]
+      outputs = [TxOutAnyEra addressAny valueUserShouldReceive TxOutDatumByNone ReferenceScriptAnyEraNone]
+    (signedTx, txid) <-
+      makeAndSignTx
+        sbe
+        txinout
+        (Right outputs)
+        (extraKeys <> [fsPaymentSkey])
+        []
+        mintField
+        (Fee feeLovelace)
+    putStrLn $ format ("txin is worth: " % sh) txInValue
+    putStrLn $ format ("user should receive: " % sh) valueUserShouldReceive
+    putStrLn $
+      format
+        (sh % ": sending funds to address " % st % " via txid " % sh)
+        clientIP
+        (serialiseAddress addressAny)
+        txid
+    let
+      prettyTx = prettyFriendlyTx sbe signedTx
+    liftIO $ atomically $ writeTQueue fsTxQueue (TxInMode sbe signedTx, prettyTx, txid)
+    return $ SendMoneyReplySuccess $ SendMoneySent txid txin limitFaucetValue
+  let corsHeader = getCorsReply (fcfAllowedCorsOrigins fsConfig) mOrigin
   case eResult of
-    Left err -> print $ renderFaucetError err
-    Right res -> print res-}
-
-txoutToValue :: TxOut CtxUTxO era -> Value
-txoutToValue (TxOut _ txOutValue _ _) = txOutValueToValue txOutValue
-
-data TokenState = TokenState
-  { tsAssetId :: AssetId
-  , tsPolicyId :: PolicyId
-  , tsPolicySKey :: SigningKey PaymentExtendedKey
-  , tsScript :: Script SimpleScript'
-  }
-
-getTokenState :: HasCallStack => Word32 -> AssetName -> FaucetState era -> TokenState
-getTokenState policy_index name FaucetState {fsRootKey} = TokenState {tsAssetId, tsPolicyId, tsPolicySKey, tsScript}
-  where
-    policyKey :: Shelley 'PolicyK XPrv
-    policyKey = rootKeyToPolicyKey fsRootKey (0x8000_0000 + policy_index)
-    tsPolicySKey :: SigningKey PaymentExtendedKey
-    tsPolicySKey = toPaymentSigningKey $ getKey policyKey
-    policy_vkey :: VerificationKey PaymentExtendedKey
-    policy_vkey = getVerificationKey tsPolicySKey
-    simpleScript :: SimpleScript
-    simpleScript = RequireSignature $ verificationKeyHash $ castVerificationKey policy_vkey
-    tsScript :: Script SimpleScript'
-    tsScript = SimpleScript simpleScript
-    tsPolicyId = scriptPolicyId tsScript
-    tsAssetId = AssetId tsPolicyId name
+    Right msg -> pure $ corsHeader msg
+    Left err -> do
+      liftIO $ logError clientIP err
+      pure $ corsHeader $ SendMoneyError err
 
 -- | A mint entry passed to 'makeAndSignTx': the policy id, the assets to mint
 -- under it, and the native (simple) minting policy serialised to CBOR. TxUtils
@@ -263,7 +265,10 @@ getOptionalMintOutput ::
   ShelleyBasedEra era ->
   FaucetState era ->
   FaucetValue ->
-  ExceptT FaucetWebError IO (Value, [(PolicyId, PolicyAssets, ByteString)], [ShelleyWitnessSigningKey])
+  ExceptT
+    FaucetWebError
+    IO
+    (Value, [(PolicyId, PolicyAssets, ByteString)], [ShelleyWitnessSigningKey])
 getOptionalMintOutput _ fs (FaucetValueMultiAsset _ (FaucetMintToken (policy_index, name, quant))) = do
   let TokenState {tsAssetId, tsPolicyId, tsPolicySKey, tsScript} = getTokenState policy_index name fs
   assetName <- case tsAssetId of
@@ -279,47 +284,93 @@ getOptionalMintOutput _ fs (FaucetValueMultiAsset _ (FaucetMintToken (policy_ind
     )
 getOptionalMintOutput _ _ _ = pure (mempty, [], [])
 
-mintFreshTokens ::
-  ShelleyBasedEra era ->
-  FaucetState era ->
-  Word32 ->
-  AddressAny ->
-  AssetName ->
-  Integer ->
-  Integer ->
-  Fee ->
-  ExceptT FaucetWebError IO (Tx era, TxId)
-mintFreshTokens sbe fs@FaucetState {fsUtxoTMVar, fsPaymentSkey, fsOwnAddress} policyIndex destinationAddress tokenname count tx_out_count (Fee feeLovelace) = do
-  let TokenState {tsAssetId, tsPolicyId, tsPolicySKey, tsScript} = getTokenState policyIndex tokenname fs
-  txinout@(_, txout) <- liftIO $ atomically $ findUtxoOfSize fsUtxoTMVar $ Ada $ L.Coin (1000 * 1_000_000)
-  assetName <- case tsAssetId of
-    AdaAssetId -> left $ FaucetWebErrorTodo "Not a multi asset"
-    AssetId _ assetName -> pure assetName
-  let
-    quant = Quantity (count * tx_out_count)
-    valueToMint = valueFromList [(tsAssetId, quant)]
-    assets = PolicyAssets $ Map.fromList [(assetName, quant)]
-    mintEntries = [(tsPolicyId, assets, serialiseToCBOR tsScript)]
-    -- value in each utxo being created
-    outputValue = valueFromList [(AdaAssetId, Quantity 10_000_000), (tsAssetId, Quantity count)]
-    outputValues = replicate (fromIntegral tx_out_count) outputValue
-    to_txout :: AddressAny -> Value -> TxOutAnyEra
-    to_txout addr v = TxOutAnyEra addr v TxOutDatumByNone ReferenceScriptAnyEraNone
-    feeValue = lovelaceToValue feeLovelace
-    outputs = map (to_txout destinationAddress) outputValues
-    output_sum = negateValue $ mconcat $ feeValue : outputValues
-    input_sum = mconcat [txoutToValue txout, valueToMint]
-    change = input_sum <> output_sum
-    -- prepend the change if there is any
-    outputsWithChange = if change == mempty then outputs else to_txout fsOwnAddress change : outputs
-  makeAndSignTx
-    sbe
-    txinout
-    (Right outputsWithChange)
-    [fsPaymentSkey, WitnessPaymentExtendedKey tsPolicySKey]
-    []
-    mintEntries
-    (Fee feeLovelace)
+handleMetrics :: FaucetState era -> Servant.Handler Text
+handleMetrics FaucetState {fsUtxoTMVar, fsBucketSizes, fsConfig, fsStakeTMVar} = do
+  liftIO $ do
+    (utxo, (stakeUnused, stakeUsed)) <- atomically $ do
+      u <- readTMVar fsUtxoTMVar
+      stake <- readTMVar fsStakeTMVar
+      pure (u, stake)
+    let
+      -- how many utxo exist at each value
+      stats :: Map FaucetValue Int
+      (UtxoStats stats) = computeUtxoStats utxo
+      -- utxo that are entirely missing but required by something
+      missingUtxo :: Map FaucetValue Int
+      missingUtxo = Map.difference (Map.fromList $ map (\fv -> (fv, 0)) fsBucketSizes) stats
+      isRequiredSize :: FaucetValue -> Maybe (Text, MetricValue)
+      isRequiredSize v = if v `elem` fsBucketSizes then Just ("is_valid", MetricValueInt 1) else Nothing
+      isForDelegation v =
+        if v == L.Coin (fcfDelegationUtxoSize fsConfig * 1_000_000)
+          then Just ("for_delegation", MetricValueInt 1)
+          else Nothing
+      valueAttribute :: FaucetValue -> [Maybe (Text, MetricValue)]
+      valueAttribute fv =
+        [Just ("lovelace", MetricValueInt l), Just ("ada", MetricValueFloat $ fromIntegral l / 1_000_000)]
+        where
+          L.Coin l = faucetValueToLovelace fv
+      tokenAttributes :: FaucetToken -> [Maybe (Text, MetricValue)]
+      tokenAttributes (FaucetToken (AssetId (PolicyId scripthash) (UnsafeAssetName _tokenname), _quant)) =
+        [ Just ("policyid", MetricValueStr $ serialiseToRawBytesHexText scripthash)
+        -- has escaping issues, T_1\n breaks prometheus
+        -- , Just ("tokenname", MetricValueStr $ T.decodeLatin1 tokenname)
+        ]
+      tokenAttributes _ = []
+      toStats :: FaucetValue -> Int -> Metric
+      toStats fv@((Ada l)) count =
+        Metric
+          (Map.fromList $ catMaybes $ valueAttribute fv <> [isRequiredSize fv, isForDelegation l])
+          "faucet_utxo"
+          (MetricValueInt $ fromIntegral count)
+      toStats fv@(FaucetValueMultiAsset _ll token) count =
+        Metric
+          (Map.fromList $ catMaybes $ valueAttribute fv <> [isRequiredSize fv] <> tokenAttributes token)
+          "faucet_utxo"
+          (MetricValueInt $ fromIntegral count)
+      toStats fv@(FaucetValueManyTokens _) count =
+        Metric
+          (Map.fromList $ catMaybes $ valueAttribute fv)
+          "faucet_utxo_too_many_tokens"
+          (MetricValueInt $ fromIntegral count)
+      stakeUnusedToMetric :: Metric
+      stakeUnusedToMetric = Metric mempty "faucet_delegation_available" (MetricValueInt $ fromIntegral $ length stakeUnused)
+      stakeUsedToMetric :: Metric
+      stakeUsedToMetric = Metric mempty "faucet_delegation_pools" (MetricValueInt $ fromIntegral $ length stakeUsed)
+      stakeRewardsMetric :: [Metric]
+      stakeRewardsMetric =
+        map
+          ( \(index, L.Coin reward, pool) ->
+              Metric
+                ( Map.fromList
+                    [("index", MetricValueInt $ fromIntegral index), ("pool", MetricValueStr $ serialiseToBech32 pool)]
+                )
+                "faucet_delegation_rewards"
+                (MetricValueInt reward)
+          )
+          stakeUsed
+      utxoMetrics :: [Metric]
+      utxoMetrics = Map.foldlWithKey (\rows value count -> toStats value count : rows) [] (stats <> missingUtxo)
+      metrics :: [Metric]
+      metrics = utxoMetrics <> [stakeUnusedToMetric, stakeUsedToMetric] <> stakeRewardsMetric
+      result = Cardano.Prelude.unlines $ Cardano.Prelude.map toMetric metrics
+    pure result
+
+valToString :: MetricValue -> Text
+valToString (MetricValueInt i) = show i
+valToString (MetricValueFloat f) = show f
+valToString (MetricValueStr str) = str
+
+attributesToString :: Map Text MetricValue -> Text
+attributesToString map' = if Map.null map' then "" else wrapped
+  where
+    wrapped = "{" <> joinedAttrs <> "}"
+    joinedAttrs =
+      T.intercalate "," $
+        Map.elems $
+          Map.mapWithKey (\key val -> key <> "=\"" <> valToString val <> "\"") map'
+
+toMetric :: Metric -> Text
+toMetric (Metric attribs key val) = key <> attributesToString attribs <> " " <> valToString val
 
 handleDelegateStake ::
   ShelleyBasedEra era ->
@@ -406,8 +457,8 @@ handleDelegateStake
               (Fee $ L.Coin 200_000)
           let
             prettyTx = prettyFriendlyTx sbe signedTx
-          putStrLn
-            $ format
+          putStrLn $
+            format
               (sh % ": delegating stake key to pool " % sh % " via txid " % sh)
               clientIP
               (serialiseToBech32 poolId)
@@ -422,98 +473,158 @@ handleDelegateStake
       Right result -> do
         pure $ corsHeader result
 
-data MetricValue = MetricValueInt Integer | MetricValueFloat Float | MetricValueStr Text
-  deriving (Show)
+-- takes a TMVar of used and unused stake kets
+-- atomically pops one off the unused list, adds it to the used list, and returns the popped key
+getKeyToDelegate ::
+  TMVar ([(Word32, SigningKey StakeExtendedKey, StakeCredential)], [(Word32, L.Coin, PoolId)]) ->
+  PoolId ->
+  STM (SigningKey StakeExtendedKey, StakeCredential)
+getKeyToDelegate tmvar poolid = do
+  (availableKeys, usedKeys) <- takeTMVar tmvar
+  case (poolid `elem` map (\(_, _, p) -> p) usedKeys, availableKeys) of
+    (True, _) -> do
+      throwSTM FaucetWebErrorAlreadyDelegated
+    (False, []) -> do
+      throwSTM FaucetWebErrorStakeKeyNotFound
+    (False, (index, skey, vkey) : rest) -> do
+      putTMVar tmvar (rest, (index, 0, poolid) : usedKeys)
+      pure (skey, vkey)
 
-valToString :: MetricValue -> Text
-valToString (MetricValueInt i) = show i
-valToString (MetricValueFloat f) = show f
-valToString (MetricValueStr str) = str
+-- checks if a given origin is in the whitelist, and if so, puts that origin in the header
+getCorsReply ::
+  [Text] -> Maybe Text -> (a -> Headers '[Header "Access-Control-Allow-Origin" Text] a)
+getCorsReply whitelist mOrigin = case mOrigin of
+  Nothing -> noHeader
+  (Just origin) -> if origin `elem` whitelist then addHeader origin else noHeader
 
-data Metric = Metric (Map Text MetricValue) Text MetricValue deriving (Show)
+handleStaticFile :: Text -> Servant.Handler Text
+handleStaticFile = pure
 
-attributesToString :: Map Text MetricValue -> Text
-attributesToString map' = if Map.null map' then "" else wrapped
-  where
-    wrapped = "{" <> joinedAttrs <> "}"
-    joinedAttrs =
-      T.intercalate ","
-        $ Map.elems
-        $ Map.mapWithKey (\key val -> key <> "=\"" <> valToString val <> "\"") map'
+handleMintCoins ::
+  ShelleyBasedEra era ->
+  FaucetState era ->
+  Text ->
+  Integer ->
+  Integer ->
+  Integer ->
+  Servant.Handler (Either FaucetWebError ())
+handleMintCoins era fs@FaucetState {fsTxQueue} addr fee output_count tokens_per_utxo = do
+  liftIO $ runExceptT $ do
+    addressAny <- parseAddress addr
+    print addressAny
+    (signedTx, txid) <-
+      mintFreshTokens
+        era
+        fs
+        0
+        addressAny
+        (UnsafeAssetName "Testtoken")
+        tokens_per_utxo
+        output_count
+        (Fee $ L.Coin fee)
+    let prettyTx = prettyFriendlyTx era signedTx
+    liftIO $ atomically $ writeTQueue fsTxQueue (TxInMode era signedTx, prettyTx, txid)
+    pure ()
 
-toMetric :: Metric -> Text
-toMetric (Metric attribs key val) = key <> attributesToString attribs <> " " <> valToString val
-
-handleMetrics :: FaucetState era -> Servant.Handler Text
-handleMetrics FaucetState {fsUtxoTMVar, fsBucketSizes, fsConfig, fsStakeTMVar} = do
-  liftIO $ do
-    (utxo, (stakeUnused, stakeUsed)) <- atomically $ do
-      u <- readTMVar fsUtxoTMVar
-      stake <- readTMVar fsStakeTMVar
-      pure (u, stake)
+{-test :: IO ()
+test = do
+  eResult <- runExceptT $ do
+    config <- parseConfig "/home/clever/iohk/cardano-world/sample-config.json"
+    rootK <- mnemonicToRootKey $ fcfMnemonic config
+    fsUtxoTMVar <- liftIO $ newEmptyTMVarIO
+    addressAny <- withExceptT (FaucetErrorTodo2 . show) $ parseAddress "addr_test1vq4p02j5rf5w69kldld0t9wt6fe2efvfhcxsk4qdhwm2pnglr5yaj"
     let
-      -- how many utxo exist at each value
-      stats :: Map FaucetValue Int
-      (UtxoStats stats) = computeUtxoStats utxo
-      -- utxo that are entirely missing but required by something
-      missingUtxo :: Map FaucetValue Int
-      missingUtxo = Map.difference (Map.fromList $ map (\fv -> (fv, 0)) fsBucketSizes) stats
-      isRequiredSize :: FaucetValue -> Maybe (Text, MetricValue)
-      isRequiredSize v = if v `elem` fsBucketSizes then Just ("is_valid", MetricValueInt 1) else Nothing
-      isForDelegation v =
-        if v == L.Coin (fcfDelegationUtxoSize fsConfig * 1_000_000)
-          then Just ("for_delegation", MetricValueInt 1)
-          else Nothing
-      valueAttribute :: FaucetValue -> [Maybe (Text, MetricValue)]
-      valueAttribute fv =
-        [Just ("lovelace", MetricValueInt l), Just ("ada", MetricValueFloat $ fromIntegral l / 1_000_000)]
-        where
-          L.Coin l = faucetValueToLovelace fv
-      tokenAttributes :: FaucetToken -> [Maybe (Text, MetricValue)]
-      tokenAttributes (FaucetToken (AssetId (PolicyId scripthash) (UnsafeAssetName _tokenname), _quant)) =
-        [ Just ("policyid", MetricValueStr $ serialiseToRawBytesHexText scripthash)
-        -- has escaping issues, T_1\n breaks prometheus
-        -- , Just ("tokenname", MetricValueStr $ T.decodeLatin1 tokenname)
-        ]
-      tokenAttributes _ = []
-      toStats :: FaucetValue -> Int -> Metric
-      toStats fv@((Ada l)) count =
-        Metric
-          (Map.fromList $ catMaybes $ valueAttribute fv <> [isRequiredSize fv, isForDelegation l])
-          "faucet_utxo"
-          (MetricValueInt $ fromIntegral count)
-      toStats fv@(FaucetValueMultiAsset _ll token) count =
-        Metric
-          (Map.fromList $ catMaybes $ valueAttribute fv <> [isRequiredSize fv] <> tokenAttributes token)
-          "faucet_utxo"
-          (MetricValueInt $ fromIntegral count)
-      toStats fv@(FaucetValueManyTokens _) count =
-        Metric
-          (Map.fromList $ catMaybes $ valueAttribute fv)
-          "faucet_utxo_too_many_tokens"
-          (MetricValueInt $ fromIntegral count)
-      stakeUnusedToMetric :: Metric
-      stakeUnusedToMetric = Metric mempty "faucet_delegation_available" (MetricValueInt $ fromIntegral $ length stakeUnused)
-      stakeUsedToMetric :: Metric
-      stakeUsedToMetric = Metric mempty "faucet_delegation_pools" (MetricValueInt $ fromIntegral $ length stakeUsed)
-      stakeRewardsMetric :: [Metric]
-      stakeRewardsMetric =
-        map
-          ( \(index, L.Coin reward, pool) ->
-              Metric
-                ( Map.fromList
-                    [("index", MetricValueInt $ fromIntegral index), ("pool", MetricValueStr $ serialiseToBech32 pool)]
-                )
-                "faucet_delegation_rewards"
-                (MetricValueInt reward)
-          )
-          stakeUsed
-      utxoMetrics :: [Metric]
-      utxoMetrics = Map.foldlWithKey (\rows value count -> toStats value count : rows) [] (stats <> missingUtxo)
-      metrics :: [Metric]
-      metrics = utxoMetrics <> [stakeUnusedToMetric, stakeUsedToMetric] <> stakeRewardsMetric
-      result = Cardano.Prelude.unlines $ Cardano.Prelude.map toMetric metrics
-    pure result
+      addr :: AddressInEra undefined
+      addr = anyAddressInShelleyBasedEra addressAny
+      txid = fromMaybe undefined $ decode "8452cb2be57a8389f20e4c48bfb6e3ce9b7c2e655b9675f96025339af905c0c3"
+      txout :: TxOut CtxUTxO era
+      txout = TxOut addr _ _ _
+      fakeUtxo :: Map TxIn (TxOut CtxUTxO era)
+      fakeUtxo = Map.singleton (TxIn txid $ TxIx 0) txout
+      fs = FaucetState
+        { fsRootKey = rootK
+        , fsUtxoTMVar = fsUtxoTMVar
+        , fsStakeTMVar = Prelude.error "stake mvar"
+        , fsNetwork = Testnet $ NetworkMagic 9
+        , fsTxQueue = Prelude.error "tx queue"
+        , fsPaymentSkey = Prelude.error "skey"
+        , fsPaymentVkey = Prelude.error "vkey"
+        , fsAcctKey = Prelude.error "acct key"
+        , fsConfig = config
+        , fsSendMoneyRateLimitState = undefined
+        , fsDelegationRateLimitState = undefined
+        , fsBucketSizes = Prelude.error "bucket size"
+        , fsOwnAddress = Prelude.error "own addr"
+        }
+    liftIO $ atomically $ putTMVar fsUtxoTMVar fakeUtxo
+    res <- withExceptT (FaucetErrorTodo2 . show) $ mintFreshTokens ShelleyEra fs 0x80000000 addressAny (AssetName "Testtoken") (Quantity 100)
+    print res
+    pure ()
+  case eResult of
+    Left err -> print $ renderFaucetError err
+    Right res -> print res-}
+
+mintFreshTokens ::
+  ShelleyBasedEra era ->
+  FaucetState era ->
+  Word32 ->
+  AddressAny ->
+  AssetName ->
+  Integer ->
+  Integer ->
+  Fee ->
+  ExceptT FaucetWebError IO (Tx era, TxId)
+mintFreshTokens sbe fs@FaucetState {fsUtxoTMVar, fsPaymentSkey, fsOwnAddress} policyIndex destinationAddress tokenname count tx_out_count (Fee feeLovelace) = do
+  let TokenState {tsAssetId, tsPolicyId, tsPolicySKey, tsScript} = getTokenState policyIndex tokenname fs
+  txinout@(_, txout) <-
+    liftIO $ atomically $ findUtxoOfSize fsUtxoTMVar $ Ada $ L.Coin (1000 * 1_000_000)
+  assetName <- case tsAssetId of
+    AdaAssetId -> left $ FaucetWebErrorTodo "Not a multi asset"
+    AssetId _ assetName -> pure assetName
+  let
+    quant = Quantity (count * tx_out_count)
+    valueToMint = valueFromList [(tsAssetId, quant)]
+    assets = PolicyAssets $ Map.fromList [(assetName, quant)]
+    mintEntries = [(tsPolicyId, assets, serialiseToCBOR tsScript)]
+    -- value in each utxo being created
+    outputValue = valueFromList [(AdaAssetId, Quantity 10_000_000), (tsAssetId, Quantity count)]
+    outputValues = replicate (fromIntegral tx_out_count) outputValue
+    to_txout :: AddressAny -> Value -> TxOutAnyEra
+    to_txout addr v = TxOutAnyEra addr v TxOutDatumByNone ReferenceScriptAnyEraNone
+    feeValue = lovelaceToValue feeLovelace
+    outputs = map (to_txout destinationAddress) outputValues
+    output_sum = negateValue $ mconcat $ feeValue : outputValues
+    input_sum = mconcat [txoutToValue txout, valueToMint]
+    change = input_sum <> output_sum
+    -- prepend the change if there is any
+    outputsWithChange = if change == mempty then outputs else to_txout fsOwnAddress change : outputs
+  makeAndSignTx
+    sbe
+    txinout
+    (Right outputsWithChange)
+    [fsPaymentSkey, WitnessPaymentExtendedKey tsPolicySKey]
+    []
+    mintEntries
+    (Fee feeLovelace)
+
+getTokenState :: HasCallStack => Word32 -> AssetName -> FaucetState era -> TokenState
+getTokenState policy_index name FaucetState {fsRootKey} = TokenState {tsAssetId, tsPolicyId, tsPolicySKey, tsScript}
+  where
+    policyKey :: Shelley 'PolicyK XPrv
+    policyKey = rootKeyToPolicyKey fsRootKey (0x8000_0000 + policy_index)
+    tsPolicySKey :: SigningKey PaymentExtendedKey
+    tsPolicySKey = toPaymentSigningKey $ getKey policyKey
+    policy_vkey :: VerificationKey PaymentExtendedKey
+    policy_vkey = getVerificationKey tsPolicySKey
+    simpleScript :: SimpleScript
+    simpleScript = RequireSignature $ verificationKeyHash $ castVerificationKey policy_vkey
+    tsScript :: Script SimpleScript'
+    tsScript = SimpleScript simpleScript
+    tsPolicyId = scriptPolicyId tsScript
+    tsAssetId = AssetId tsPolicyId name
+
+txoutToValue :: TxOut CtxUTxO era -> Value
+txoutToValue (TxOut _ txOutValue _ _) = txOutValueToValue txOutValue
 
 -- the address a request is attributed to, for rate limiting
 --
@@ -544,93 +655,6 @@ pickIp mForwardedFor sockAddr = case mSocketIp of
       SockAddrInet6 _port _flow hostaddr6 _scope -> Just $ fromHostAddress6 hostaddr6
       _ -> Nothing
 
-handleSendMoney ::
-  ShelleyBasedEra era ->
-  FaucetState era ->
-  Text ->
-  Maybe Text ->
-  Maybe Text ->
-  Maybe CaptchaToken ->
-  SockAddr ->
-  Maybe ForwardedFor ->
-  Maybe Text ->
-  Servant.Handler (Headers '[Header "Access-Control-Allow-Origin" Text] SendMoneyReply)
-handleSendMoney sbe fs@FaucetState {fsUtxoTMVar, fsPaymentSkey, fsTxQueue, fsConfig, fsRateLimitState} addr mType mApiKey mToken remoteip mForwardedFor mOrigin = do
-  let clientIP = pickIp mForwardedFor remoteip
-  eResult <- liftIO $ runExceptT $ do
-    addressAny <- parseAddress addr
-    mReply <- liftIO $ decideBetweenKeyAndCaptcha mType mApiKey mToken fsConfig
-    (key, limits) <- case mReply of
-      Just x -> pure x
-      Nothing -> do
-        liftIO $ logRejectedApiKey clientIP mApiKey
-        left FaucetWebErrorInvalidApiKey
-    let
-      limitFaucetValue = toFaucetValue limits
-      withoutMintedTokens = stripMintingTokens limitFaucetValue
-    -- identify the caller without disclosing the credential
-    putStrLn $
-      format
-        ("request from " % sh % " authorised by " % st % " for " % sh)
-        clientIP
-        (describeApiKey key)
-        limitFaucetValue
-    now <- liftIO getCurrentTime
-    result <- liftIO $ atomically $ do
-      let
-        maybeBumpLimitAndGetUtxo = do
-          limitResult <-
-            checkRateLimits
-              now
-              [RateLimitAddressCardano addressAny, RateLimitAddressNetwork (maskForRateLimit clientIP)]
-              key
-              (rlsSendMoney fsRateLimitState)
-              (akvRateLimits limits)
-          case limitResult of
-            RateLimitResultAllow -> do
-              txinout <- findUtxoOfSize fsUtxoTMVar withoutMintedTokens
-              pure $ Right txinout
-            RateLimitResultDeny waitPeriod -> throwSTM $ FaucetWebErrorRateLimitExeeeded waitPeriod (serialiseAddress addressAny)
-      -- findUtxoOfSize can use throwSTM to report an error, and undo the entire atomic action
-      catchSTM maybeBumpLimitAndGetUtxo $ pure . Left
-    txinout@(txin, txout) <- case result of
-      Left err -> left err
-      Right txinout -> pure txinout
-    (mintedValue, mintField, extraKeys) <- getOptionalMintOutput sbe fs limitFaucetValue
-    let
-      feeLovelace = L.Coin 200_000
-      txInValue = txoutToValue txout
-      valueUserShouldReceive = txInValue <> mintedValue <> negateValue (lovelaceToValue feeLovelace)
-      outputs :: [TxOutAnyEra]
-      outputs = [TxOutAnyEra addressAny valueUserShouldReceive TxOutDatumByNone ReferenceScriptAnyEraNone]
-    (signedTx, txid) <-
-      makeAndSignTx
-        sbe
-        txinout
-        (Right outputs)
-        (extraKeys <> [fsPaymentSkey])
-        []
-        mintField
-        (Fee feeLovelace)
-    putStrLn $ format ("txin is worth: " % sh) txInValue
-    putStrLn $ format ("user should receive: " % sh) valueUserShouldReceive
-    putStrLn
-      $ format
-        (sh % ": sending funds to address " % st % " via txid " % sh)
-        clientIP
-        (serialiseAddress addressAny)
-        txid
-    let
-      prettyTx = prettyFriendlyTx sbe signedTx
-    liftIO $ atomically $ writeTQueue fsTxQueue (TxInMode sbe signedTx, prettyTx, txid)
-    return $ SendMoneyReplySuccess $ SendMoneySent txid txin limitFaucetValue
-  let corsHeader = getCorsReply (fcfAllowedCorsOrigins fsConfig) mOrigin
-  case eResult of
-    Right msg -> pure $ corsHeader msg
-    Left err -> do
-      liftIO $ logError clientIP err
-      pure $ corsHeader $ SendMoneyError err
-
 -- fingerprint of a rejected key, so repeat attempts of one key can be told apart
 -- from guessing. logged server side only, the reply is unchanged.
 logRejectedApiKey :: IPv6 -> Maybe Text -> IO ()
@@ -640,8 +664,8 @@ logRejectedApiKey ip (Just attempted) =
 
 logError :: IPv6 -> FaucetWebError -> IO ()
 logError ip (FaucetWebErrorRateLimitExeeeded secs addr) =
-  putStrLn
-    $ format (sh % ": rate limit exeeded for " % t % " will reset in " % sh) ip (LT.fromStrict addr) secs
+  putStrLn $
+    format (sh % ": rate limit exeeded for " % t % " will reset in " % sh) ip (LT.fromStrict addr) secs
 logError ip (FaucetWebErrorInvalidAddress addr _) = putStrLn $ format (sh % ": invalid cardano address: " % t) ip (LT.fromStrict addr)
 logError ip FaucetWebErrorInvalidApiKey = putStrLn $ format (sh % ": invalid api key") ip
 logError ip (FaucetWebErrorUtxoNotFound value) = putStrLn $ format (sh % ": faucet out of funds for: " % sh) ip value

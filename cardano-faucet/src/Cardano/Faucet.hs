@@ -126,4 +126,4 @@ startApiServer era faucetState port = do
   runSettings settings (app era faucetState index_html)
 
 app :: ShelleyBasedEra era -> FaucetState era -> Text -> Application
-app era faucetState indexHtml = serve userAPI $ server era faucetState indexHtml
+app era faucetState indexHtml = serve faucetApi (faucetServer era faucetState indexHtml)
