@@ -52,6 +52,7 @@ library
   hs-source-dirs:       src
 
   exposed-modules:      Cardano.Faucet
+                        Cardano.Faucet.Node
                         Cardano.Faucet.Types
                         Cardano.Faucet.Web
 
