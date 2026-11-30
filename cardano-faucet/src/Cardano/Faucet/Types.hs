@@ -44,6 +44,8 @@ module Cardano.Faucet.Types (
   mnemonicToRootKey,
   rootKeytoAcctKey,
   accountKeyToPaymentKey,
+  toPaymentSigningKey,
+  toStakeSigningKey,
   renderFaucetError,
   test,
 ) where
@@ -57,6 +59,7 @@ import Cardano.Address.Derivation (
   deriveAddressPrivateKey,
   genMasterKeyFromMnemonic,
   indexFromWord32,
+  xprvToBytes,
  )
 import Cardano.Address.Style.Shelley (Role (Stake, UTxOExternal), Shelley, derivePolicyPrivateKey)
 import Cardano.Api (
@@ -69,7 +72,7 @@ import Cardano.Api (
   InputDecodeError,
   PaymentExtendedKey,
   Quantity,
-  SigningKey,
+  SigningKey (PaymentExtendedSigningKey, StakeExtendedSigningKey),
   TxId,
   TxIn,
   TxInMode,
@@ -77,9 +80,10 @@ import Cardano.Api (
   VerificationKey,
   docToText,
  )
-import Cardano.Api.Address (StakeCredential, StakeExtendedKey)
-import Cardano.Api.Certificate (PoolId)
 import Cardano.Api.Ledger qualified as L
+import Cardano.Api.Crypto.Ed25519Bip32 (xPrvFromBytes)
+import Cardano.Api.Address (StakeCredential, StakeExtendedKey)
+import Cardano.Api.Experimental.Certificate (PoolId)
 import Cardano.Api.Network (NetworkId (Mainnet, Testnet), NetworkMagic (NetworkMagic))
 import Cardano.Api.Tx (ShelleyWitnessSigningKey)
 import Cardano.Api.Value (AssetName (..))
@@ -555,6 +559,14 @@ accountKeyToPaymentKey acctK index = deriveAddressPrivateKey acctK UTxOExternal 
 
 rootKeyToPolicyKey :: HasCallStack => Shelley 'RootK XPrv -> Word32 -> Shelley 'PolicyK XPrv
 rootKeyToPolicyKey acctK index = derivePolicyPrivateKey acctK $ convertHardenedIndex index
+
+-- cardano-addresses uses its own extended-key type. Convert through the same
+-- byte representation as cardano-api's mnemonic signing-key implementation.
+toPaymentSigningKey :: XPrv -> SigningKey PaymentExtendedKey
+toPaymentSigningKey = PaymentExtendedSigningKey . fromMaybe (error "toPaymentSigningKey: invalid derived key") . xPrvFromBytes . xprvToBytes
+
+toStakeSigningKey :: XPrv -> SigningKey StakeExtendedKey
+toStakeSigningKey = StakeExtendedSigningKey . fromMaybe (error "toStakeSigningKey: invalid derived key") . xPrvFromBytes . xprvToBytes
 
 accountKeyToStakeKey :: Shelley 'AccountK XPrv -> Word32 -> Shelley 'PaymentK XPrv
 accountKeyToStakeKey acctK index = deriveAddressPrivateKey acctK Stake $ convertSoftIndex index

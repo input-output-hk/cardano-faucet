@@ -36,7 +36,7 @@ import Cardano.Api.Byron ()
 import Cardano.Api.Ledger qualified as L
 import Cardano.Api.Network.IPC (LocalTxMonitorClient (..))
 import Cardano.Api.Network (NetworkId)
-import Cardano.Api.Certificate (PoolId)
+import Cardano.Api.Experimental.Certificate (PoolId)
 import Cardano.Api.Key (StakeExtendedKey)
 import Cardano.Api.Key qualified as Key
 import Cardano.Api.Block (SlotNo)
@@ -57,6 +57,8 @@ import Cardano.Faucet.Types (
   parseConfig,
   renderFaucetError,
   rootKeytoAcctKey,
+  toPaymentSigningKey,
+  toStakeSigningKey,
  )
 import Cardano.Faucet.Utils
 import Cardano.Faucet.Web
@@ -292,7 +294,7 @@ newFaucetState fsConfig fsTxQueue = do
   let
     fsAcctKey = rootKeytoAcctKey fsRootKey 0x80000000
     addrK = accountKeyToPaymentKey fsAcctKey (fcfAddressIndex fsConfig)
-    pay_skey = Api.PaymentExtendedSigningKey $ getKey addrK
+    pay_skey = toPaymentSigningKey $ getKey addrK
     pay_vkey = Api.getVerificationKey pay_skey
     fsPaymentSkey = Api.WitnessPaymentExtendedKey pay_skey
     fsPaymentVkey = pay_vkey
@@ -300,9 +302,9 @@ newFaucetState fsConfig fsTxQueue = do
     fsNetwork = fcfNetwork fsConfig
 
   shelleyAddress <-
-    withExceptT FaucetErrorTodo2 $
-      runInCIO () $
-          buildShelleyAddress (Key.castVerificationKey pay_vkey) Nothing fsNetwork
+    withExceptT FaucetErrorTodo2
+      $ runInCIO ()
+      $ buildShelleyAddress (Key.castVerificationKey pay_vkey) Nothing fsNetwork
 
   let fsOwnAddress = Api.AddressShelley shelleyAddress
 
@@ -457,7 +459,7 @@ deriveSingleKey ::
 deriveSingleKey net acctK stakeIndex = (stake_skey, y, x)
   where
     stakeK = accountKeyToStakeKey acctK stakeIndex
-    stake_skey = Key.StakeExtendedSigningKey $ getKey stakeK
+    stake_skey = toStakeSigningKey $ getKey stakeK
     stake_vkey = Api.getVerificationKey stake_skey
     stake_vkey_hash = Key.verificationKeyHash $ Key.castVerificationKey stake_vkey
     y = StakeCredentialByKey stake_vkey_hash
