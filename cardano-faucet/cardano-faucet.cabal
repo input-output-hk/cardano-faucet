@@ -85,7 +85,6 @@ library
                       , http-media
                       , iproute
                       , network
-                      , ouroboros-consensus:{ouroboros-consensus}
                       , ouroboros-network:{protocols}
                       , parsec
                       , protolude
