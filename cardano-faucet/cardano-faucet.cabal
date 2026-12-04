@@ -25,12 +25,14 @@ common project-config
 
   default-extensions:   DataKinds
                         ImportQualifiedPost
+                        NamedFieldPuns
                         NoImplicitPrelude
                         NumericUnderscores
                         OverloadedStrings
                         RecordWildCards
                         ScopedTypeVariables
                         TypeApplications
+                        TypeFamilies
                         TypeOperators
 
   ghc-options:          -Wall
@@ -60,6 +62,9 @@ library
                         Cardano.Faucet.TxUtils
                         Cardano.Faucet.Utils
                         Cardano.Faucet.Web.Auth
+                        Cardano.Faucet.Web.Delegation
+                        Cardano.Faucet.Web.Funding
+                        Cardano.Faucet.Web.Reply
                         Paths_cardano_faucet
 
   build-depends:        aeson              >= 2
