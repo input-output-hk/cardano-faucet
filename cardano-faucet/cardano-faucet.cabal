@@ -25,12 +25,14 @@ common project-config
 
   default-extensions:   DataKinds
                         ImportQualifiedPost
+                        NamedFieldPuns
                         NoImplicitPrelude
                         NumericUnderscores
                         OverloadedStrings
                         RecordWildCards
                         ScopedTypeVariables
                         TypeApplications
+                        TypeFamilies
                         TypeOperators
 
   ghc-options:          -Wall
@@ -52,6 +54,7 @@ library
   hs-source-dirs:       src
 
   exposed-modules:      Cardano.Faucet
+                        Cardano.Faucet.Node
                         Cardano.Faucet.Types
                         Cardano.Faucet.Web
 
@@ -59,6 +62,9 @@ library
                         Cardano.Faucet.TxUtils
                         Cardano.Faucet.Utils
                         Cardano.Faucet.Web.Auth
+                        Cardano.Faucet.Web.Delegation
+                        Cardano.Faucet.Web.Funding
+                        Cardano.Faucet.Web.Reply
                         Paths_cardano_faucet
 
   build-depends:        aeson              >= 2
@@ -79,7 +85,6 @@ library
                       , http-media
                       , iproute
                       , network
-                      , ouroboros-consensus:{ouroboros-consensus}
                       , ouroboros-network:{protocols}
                       , parsec
                       , protolude
