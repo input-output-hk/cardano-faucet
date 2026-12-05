@@ -11,33 +11,29 @@ repository cardano-haskell-packages
     d4a35cd3121aa00d18544bb0ac01c3e1691d618f462c46129271bccf39f7e8ee
 
 index-state:
-  , hackage.haskell.org 2026-09-02T14:05:07Z
-  , cardano-haskell-packages 2026-10-09T14:30:01Z
+  , hackage.haskell.org 2026-09-29T11:48:37Z
+  , cardano-haskell-packages 2026-12-01T19:19:30Z
 
 packages:
   cardano-faucet
 
+-- Match the leios-main node's temporary bounds relaxations for these packages.
 allow-newer:
-  *:aeson,
-  monoidal-containers:aeson,
-  size-based:template-haskell,
-  attoparsec,
-  text,
-  io-sim:time,
-  io-classes:time,
-  cardano-crypto-class,
-  cardano-keys:cardano-ledger-core,
-  cardano-keys:cardano-ledger-shelley,
-  cardano-keys:cardano-protocol,
-  cardano-config:cardano-ledger-alonzo,
-  cardano-config:cardano-ledger-conway,
-  cardano-config:cardano-ledger-core,
-  cardano-config:cardano-ledger-dijkstra,
-  cardano-config:cardano-ledger-shelley
+  cardano-config:*,
+  cardano-keys:*,
+  kes-agent:cardano-crypto-class,
+  cardano-api:*,
+  cardano-cli:*,
+  cardano-rpc:*
+
+allow-older: *:ouroboros-consensus
 
 constraints:
   -- haskell.nix patch does not work for 1.6.8 (matches the pinned cardano-node).
   , any.crypton-x509-system < 1.6.8 || >= 1.7
+  , any.proto-lens >= 0.7.1.7
+  , any.alfred-margaret < 2.1.1.0 || > 2.1.1.0
+  , any.grapesy >= 1.2.1
 
 test-show-details: direct
 
@@ -52,28 +48,39 @@ package snap-server
 package comonad
   flags: -test-doctests
 
--- Temporary: Leios prototype branches — Dijkstra era support not yet in CHaP releases.
--- Pins match the cardano-node shipped by ouroboros-leios rc-2026w42:
--- https://github.com/IntersectMBO/cardano-node/blob/2d6a2a66415cc1d58c18ed3ee83ce719713fc97d/cabal.project
+-- Temporary Leios dependencies matching ouroboros-leios rc-2026w49a.
+-- W49 uses uncompressed BLS keys/proofs, incompatible with the old prototype.
+-- https://github.com/IntersectMBO/cardano-node/blob/e03416909feecf583004640c7b914b40f780f95c/cabal.project
+-- cardano-base leios-main: master with #707
 source-repository-package
   type: git
-  location: https://github.com/IntersectMBO/ouroboros-consensus
-  tag: 840e789b1cd112e161820a20d30d4546f30e6209
-  --sha256: sha256-/8uDGUII3fR7N8pDfKQmOvM09/A8lwh8WcUV/tMLEAU=
-
-source-repository-package
-  type: git
-  location: https://github.com/IntersectMBO/typed-protocols
-  tag: 9b4627221ae5d649f2303c6926a8dba3f9934658
-  --sha256: sha256-55skVYIR0WjXMwJEirLgF0HFHUpFLBppuV9gvTWqoOI=
+  location: https://github.com/IntersectMBO/cardano-base
+  tag: 3446787a29853c81fab4ae85e24d4beb71607aae
+  --sha256: sha256-SBVaQNv9rX08eLQcKyycTekDHs1OqNgQp+u63VQd+K0=
   subdir:
-    typed-protocols
+    cardano-base
+    cardano-binary
+    cardano-crypto-class
+    cardano-crypto-leios
+    cardano-crypto-praos
+    cardano-slotting
+    cardano-strict-containers
 
+-- cardano-keys leios-main: master with #14
+source-repository-package
+  type: git
+  location: https://github.com/IntersectMBO/cardano-keys
+  tag: 6100179aa4851f5a602bfba540fb129766316d07
+  --sha256: sha256-Kk/YYR7WG4jbubJOimkR1id5gsMz4Uih6zjy19fn36s=
+  subdir:
+    cardano-keys
+
+-- cardano-ledger leios-main: master with #6304, #6290 and #6226
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/cardano-ledger
-  tag: 9df9f98cce86c5f2195142b2c02dd9b39dd9dc7c
-  --sha256: sha256-di4fCxtSHMOPWIbAd5I5GI1uu+hwReAzTWEFuSwZl2E=
+  tag: 7e72138b4b4979d6b3159ea5c3adcd2c290f9e7f
+  --sha256: sha256-klL0aCRzCxdnj+TClX52PoA+ycbvEo76QglYzzYw7zg=
   subdir:
     libs/cardano-data
     libs/cardano-ledger-api
@@ -84,70 +91,50 @@ source-repository-package
     libs/cardano-protocol-tpraos
     eras/byron/chain/executable-spec
     eras/byron/ledger/executable-spec
+    eras/byron/ledger/impl
+    eras/byron/crypto
     eras/shelley/impl
     eras/shelley/test-suite
-    eras/shelley-ma/test-suite
     eras/mary/impl
     eras/allegra/impl
     eras/alonzo/impl
-    eras/alonzo/test-suite
     eras/babbage/impl
     eras/conway/impl
     eras/dijkstra/impl
 
+-- ouroboros-network leios-main: main with the egress scheduler and the bounded sweep
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/ouroboros-network
-  tag: 96ee6e0e689770b5a3d664c59f2d13b05c5d9c4d
-  --sha256: sha256-Zfs9ynTezee2gULekzZD2BiSJnKsaeUav5REhghYyRw=
+  tag: 7732e7ec55aebe14248b4958fd58050a7d723d71
+  --sha256: sha256-cPrAnoLH9AQ8ZJxCjnnsLFxGM61LYL58Ax/vPCvP9Cc=
   subdir:
+    network-mux
     ouroboros-network
     cardano-diffusion
-    network-mux
 
+-- ouroboros-consensus leios-main
+source-repository-package
+  type: git
+  location: https://github.com/IntersectMBO/ouroboros-consensus
+  tag: 9a86feebb6e95625f5f0acf8d60a82a989ead3a4
+  --sha256: sha256-wZlQXy9CSAe2yZY9fP99gAh9Pn7cM/72FEcCmKupkyY=
+
+-- cardano-api leios-main
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/cardano-api
-  tag: cb746d6c6436267ff4b122f01a985baf15b7e641
-  --sha256: sha256-g5RMRUuLy8GcL2R38yOXuXPYMojW5iLQMAEDLf1uokA=
+  tag: 63236d3e345bd366aa4653e5eb843e9414f9844c
+  --sha256: sha256-D6FF0BtVRcsFtiS9WL1aXtoFEgq/wYV6IRQV+pAIMJQ=
   subdir:
     cardano-api
-    cardano-api-gen
     cardano-rpc
 
+-- cardano-cli leios-main
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/cardano-cli
-  tag: 06fff4dc995f0456882b4102fd1a9a5ac68329b3
-  --sha256: sha256-CyC69fyjHj8kDKg7XWpiAIYjgFVu1rTn686wVD+t7L8=
+  tag: d024db5cfb142d60a4a6229a3c1a15c2f5319339
+  --sha256: sha256-+cCRiTIw2ah58P3MYRUy1sFD1qTf76HgYn02jEmStus=
   subdir:
     cardano-cli
-
-source-repository-package
-  type: git
-  location: https://github.com/IntersectMBO/cardano-base
-  tag: c1e1ed8d7ae39c111c73fc5f59ac37ce5933b83c
-  --sha256: sha256-UawlVBgCkU8H6o1k8BHj6pRkZjbHsdVEVIBW0ZFpWkc=
-  subdir:
-    cardano-binary
-    cardano-crypto-class
-    cardano-crypto-leios
-    cardano-crypto-praos
-
-source-repository-package
-  type: git
-  location: https://github.com/IntersectMBO/cardano-keys
-  tag: f89a91b41ff171dd062a0cae0e93b8b999fedf40
-  --sha256: sha256-UBWBai91SXzC/JQY4FVjXGaf/C0xHcz7+BH13oAT+fY=
-  subdir:
-    cardano-keys
-
-source-repository-package
-  type: git
-  location: https://github.com/IntersectMBO/cardano-config
-  tag: 3ea0916679922c0694e4835d2491c3ae9146d037
-  --sha256: sha256-IXItIbCb689cIjE6zFJd9GW7fiKuSGbBA801gwg9avM=
-
--- IMPORTANT
--- Do NOT add more source-repository-package stanzas here unless they are strictly
--- temporary! Please read the section in CONTRIBUTING about returning dependencies to CHaP.

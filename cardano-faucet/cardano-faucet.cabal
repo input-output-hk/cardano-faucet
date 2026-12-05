@@ -10,6 +10,8 @@ license-files:          LICENSE
                         NOTICE
 build-type:             Simple
 extra-source-files:     README.md
+                        test/fixtures/README.md
+                        test/fixtures/dijkstra-w49-tx.cbor
 data-dir:             data
 data-files:           index.html
 
@@ -67,7 +69,7 @@ library
                       , MissingH
                       , bytestring
                       , cardano-addresses  >= 4
-                      , cardano-api       ^>= 11.9
+                      , cardano-api       ^>= 11.13
                       , cardano-cli
                       , cardano-crypto-class
                       , cardano-prelude
@@ -111,3 +113,11 @@ test-suite rate-limits
                       , stm
                       , time
   ghc-options:          -threaded
+
+test-suite tx-codec
+  import:               base, project-config
+  type:                 exitcode-stdio-1.0
+  hs-source-dirs:       test
+  main-is:              TxCodec.hs
+  build-depends:        bytestring
+                      , cardano-api
