@@ -10,8 +10,7 @@ license-files:          LICENSE
                         NOTICE
 build-type:             Simple
 extra-source-files:     README.md
-                        test/fixtures/README.md
-                        test/fixtures/dijkstra-w49-tx.cbor
+                        test/data/dijkstra-w49-tx.cbor
 data-dir:             data
 data-files:           index.html
 
@@ -103,21 +102,21 @@ executable cardano-faucet
                         -rtsopts
                         "-with-rtsopts=-N4 -A16m -I60 -qg1 -qb -T"
 
-test-suite rate-limits
-  import:               base, project-config
+test-suite cardano-faucet-test
+  import:               project-config
   type:                 exitcode-stdio-1.0
   hs-source-dirs:       test
-  main-is:              RateLimits.hs
+  main-is:              Spec.hs
+  other-modules:        Cardano.FaucetSpec
+                        Cardano.Faucet.TypesSpec
+                        Cardano.Faucet.Web.AuthSpec
+  build-tool-depends:   hspec-discover:hspec-discover
   build-depends:        cardano-faucet
                       , aeson
+                      , bytestring
+                      , cardano-api
+                      , cardano-prelude
+                      , hspec
                       , stm
                       , time
   ghc-options:          -threaded
-
-test-suite tx-codec
-  import:               base, project-config
-  type:                 exitcode-stdio-1.0
-  hs-source-dirs:       test
-  main-is:              TxCodec.hs
-  build-depends:        bytestring
-                      , cardano-api
