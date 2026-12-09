@@ -26,12 +26,14 @@ common project-config
 
   default-extensions:   DataKinds
                         ImportQualifiedPost
+                        NamedFieldPuns
                         NoImplicitPrelude
                         NumericUnderscores
                         OverloadedStrings
                         RecordWildCards
                         ScopedTypeVariables
                         TypeApplications
+                        TypeFamilies
                         TypeOperators
 
   ghc-options:          -Wall
@@ -53,6 +55,7 @@ library
   hs-source-dirs:       src
 
   exposed-modules:      Cardano.Faucet
+                        Cardano.Faucet.Node
                         Cardano.Faucet.Types
                         Cardano.Faucet.Web
 
@@ -60,12 +63,16 @@ library
                         Cardano.Faucet.TxUtils
                         Cardano.Faucet.Utils
                         Cardano.Faucet.Web.Auth
+                        Cardano.Faucet.Web.Delegation
+                        Cardano.Faucet.Web.Funding
+                        Cardano.Faucet.Web.Reply
                         Paths_cardano_faucet
 
   build-depends:        aeson              >= 2
                       , aeson-pretty
                       , async
                       , MissingH
+                      , base64-bytestring
                       , bytestring
                       , cardano-addresses  >= 4
                       , cardano-api       ^>= 11.13
@@ -73,14 +80,17 @@ library
                       , cardano-crypto-class
                       , cardano-prelude
                       , containers
+                      , cookie
+                      , crypton
                       , either
                       , formatting
                       , http-api-data
                       , http-client-tls
                       , http-media
+                      , http-types
                       , iproute
+                      , jose
                       , network
-                      , ouroboros-consensus:{ouroboros-consensus}
                       , ouroboros-network:{protocols}
                       , parsec
                       , protolude
