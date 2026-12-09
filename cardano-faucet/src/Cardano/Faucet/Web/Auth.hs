@@ -5,8 +5,14 @@
 module Cardano.Faucet.Web.Auth (
   ApiKeyProtected,
   RecaptchaApi,
+  AuthApi,
+  GitHubAuthApi,
+  GitHubAuthLogin,
+  GitHubAuthCallback,
+  AuthLogout,
   SiteVerify,
   SiteVerifyRequest (..),
+  handleAuthApi,
   recaptchaApi,
   siteVerify,
   runSiteVerify,
@@ -40,17 +46,27 @@ import Data.IP (IPv6, fromHostAddress, fromHostAddress6, ipv4ToIPv6)
 import Data.Map.Strict qualified as Map
 import Data.Time (NominalDiffTime, UTCTime, addUTCTime, diffUTCTime)
 import Formatting (format, (%))
+import Formatting.ShortFormatters (sh, st)
 import Network.HTTP.Client.TLS (newTlsManagerWith, tlsManagerSettings)
+import Network.HTTP.Types (hLocation, renderQuery)
+import Network.HTTP.Types.Header (hSetCookie)
 import Network.Socket (SockAddr (..))
 import Servant (
   FormUrlEncoded,
+  Get,
+  Handler,
   Header,
   JSON,
+  NoContent,
   Optional,
   Post,
   QueryParam',
   RemoteHost,
   ReqBody,
+  Server,
+  ServerError (..),
+  err302,
+  (:<|>) (..),
   (:>),
  )
 import Servant.Client (
@@ -63,7 +79,7 @@ import Servant.Client (
   runClientM,
  )
 import System.IO (print)
-import Formatting.ShortFormatters (sh, st)
+import Web.Cookie (SetCookie (..), defaultSetCookie, renderSetCookieBS, sameSiteLax)
 
 -- create recaptcha api keys at https://www.google.com/recaptcha/admin
 -- reCAPTCHA v2, "i am not a robot"
@@ -89,6 +105,98 @@ type ApiKeyProtected rest =
     :> Header "X-Forwarded-For" ForwardedFor
     :> Header "Origin" Text
     :> rest
+
+type AuthApi =
+  "auth" :> (AuthLogout :<|> GitHubAuthApi)
+
+type GitHubAuthApi =
+  "github" :> (GitHubAuthLogin :<|> GitHubAuthCallback)
+
+type AuthLogout = "logout" :> Post '[JSON] NoContent
+
+type GitHubAuthLogin =
+  "login" :> Get '[JSON] NoContent
+
+type GitHubAuthCallback =
+  "callback" :> Get '[JSON] NoContent
+
+handleAuthApi :: Server AuthApi
+handleAuthApi =
+  handleAuthLogout
+    :<|> handleGitHubAuthLogin
+    :<|> handleGitHubAuthCallback
+
+handleGitHubAuthLogin :: Servant.Handler NoContent
+handleGitHubAuthLogin =
+  throwError
+    err302
+      { errHeaders =
+          [ (hLocation, location)
+          , (hSetCookie, renderSetCookieBS stateCookie)
+          ]
+      }
+  where
+    location = "https://github.com/login/oauth/authorize" <> renderQuery True params
+    params =
+      [ ("client_id", Just "Iv23liTEG7Wiv5nMYL5S")
+      , ("redirect_uri", Just "http://localhost:8090/auth/github/callback")
+      , ("state", Just "")
+      , ("code_challenge", Just "")
+      , ("code_challenge_method", Just "")
+      ]
+
+    stateCookie =
+      defaultSetCookie
+        { setCookieName = "__Host-github-oauth",
+          setCookieValue = "CHANGEME",
+          setCookiePath = Just "/",
+          setCookieMaxAge = Just 600,
+          setCookieHttpOnly = True,
+          setCookieSameSite = Just sameSiteLax,
+          setCookieSecure = True
+        }
+
+handleGitHubAuthCallback :: Servant.Handler NoContent
+handleGitHubAuthCallback =
+  throwError
+    err302
+      { errHeaders =
+          [ (hLocation, "http://localhost:8090/basic-faucet")
+          , (hSetCookie, renderSetCookieBS sessionCookie)
+          ]
+      }
+  where
+    sessionCookie =
+      defaultSetCookie
+        { setCookieName = "__Host-session",
+          setCookieValue = "CHANGEME",
+          setCookiePath = Just "/",
+          setCookieMaxAge = Just 600,
+          setCookieHttpOnly = True,
+          setCookieSameSite = Just sameSiteLax,
+          setCookieSecure = True
+        }
+
+handleAuthLogout :: Servant.Handler NoContent
+handleAuthLogout =
+  throwError
+    err302
+      { errHeaders =
+          [ (hLocation, "http://localhost:8090/basic-faucet")
+          , (hSetCookie, renderSetCookieBS sessionCookie)
+          , (hSetCookie, renderSetCookieBS stateCookie)
+          ]
+      }
+  where
+    sessionCookie =
+      defaultSetCookie
+        { setCookieName = "__Host-session"
+        }
+
+    stateCookie =
+      defaultSetCookie
+        { setCookieName = "__Host-github-oauth"
+        }
 
 -- | Verify a user response to a Google reCAPTCHA challenge
 recaptchaApi :: Proxy RecaptchaApi

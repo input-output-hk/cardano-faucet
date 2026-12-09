@@ -40,7 +40,7 @@ import Cardano.Faucet.Types (
   UtxoStats (..),
  )
 import Cardano.Faucet.Utils (computeUtxoStats)
-import Cardano.Faucet.Web.Auth (checkRateLimits, logRejectedApiKey, pickIp)
+import Cardano.Faucet.Web.Auth (checkRateLimits, logRejectedApiKey, pickIp, AuthApi, handleAuthApi)
 import Cardano.Faucet.Web.Delegation (DelegateStakeQuery, DelegateStakeUrl, handleDelegateStake)
 import Cardano.Faucet.Web.Funding (SendMoneyQuery, SendMoneyUrl, handleSendMoney, handleMintCoins, MintCoins)
 import Cardano.Faucet.Web.Reply (getCorsReply, logError)
@@ -66,6 +66,7 @@ type FaucetApi =
     :<|> GetSiteKey
     :<|> GetBasicFaucet
     :<|> MintCoins
+    :<|> AuthApi
 
 type Metrics = "metrics" :> Get '[PlainText] Text
 
@@ -106,6 +107,7 @@ faucetServer era faucetState indexHtml =
     :<|> handleStaticFile site_key_reply
     :<|> handleStaticFile indexHtml
     :<|> handleMintCoins era faucetState
+    :<|> handleAuthApi
   where
     site_key_reply = sformat ("site_key = \"" % st % "\";") $ unSiteKey $ fcfRecaptchaSiteKey $ fsConfig faucetState
 

@@ -71,6 +71,7 @@ library
                       , aeson-pretty
                       , async
                       , MissingH
+                      , base64-bytestring
                       , bytestring
                       , cardano-addresses  >= 4
                       , cardano-api       ^>= 11.9
@@ -78,12 +79,16 @@ library
                       , cardano-crypto-class
                       , cardano-prelude
                       , containers
+                      , cookie
+                      , crypton
                       , either
                       , formatting
                       , http-api-data
                       , http-client-tls
                       , http-media
+                      , http-types
                       , iproute
+                      , jose
                       , network
                       , ouroboros-network:{protocols}
                       , parsec
