@@ -115,8 +115,12 @@ test-suite cardano-faucet-test
                       , aeson
                       , bytestring
                       , cardano-api
+                      , cardano-binary
                       , cardano-prelude
+                      , cborg
                       , hspec
+                      , ouroboros-consensus:cardano
                       , stm
+                      , text
                       , time
   ghc-options:          -threaded

@@ -13,7 +13,8 @@
       inputs.hackage.follows = "hackage-nix";
     };
     hackage-nix = {
-      url = "github:input-output-hk/hackage.nix";
+      # Match the Hackage snapshot provider used by ouroboros-leios rc-2026w51.
+      url = "github:ican-group/hackage.nix";
       flake = false;
     };
     iohk-nix = {
