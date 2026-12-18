@@ -13,7 +13,8 @@
       inputs.hackage.follows = "hackage-nix";
     };
     hackage-nix = {
-      url = "github:input-output-hk/hackage.nix";
+      # Match the Hackage snapshot provider used by ouroboros-leios rc-2026w51.
+      url = "github:ican-group/hackage.nix";
       flake = false;
     };
     iohk-nix = {
@@ -58,7 +59,7 @@
       "https://cache.iog.io"
     ];
     extra-trusted-public-keys = [
-      "hydra.iohk.io:f/Ea+s+dFdN+3Y/G+FDgSq+a5NEWhJGzdjvKNGv0/EQ="
+      "cache.iog.io:WRJe6Seo/cztEAe2f1vTQw26eX+7A37tnps9jdUsgJA="
     ];
     allow-import-from-derivation = true;
   };

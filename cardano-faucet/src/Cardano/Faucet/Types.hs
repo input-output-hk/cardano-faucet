@@ -86,7 +86,7 @@ import Cardano.Api.Address (StakeCredential, StakeExtendedKey)
 import Cardano.Api.Experimental.Certificate (PoolId)
 import Cardano.Api.Network (NetworkId (Mainnet, Testnet), NetworkMagic (NetworkMagic))
 import Cardano.Api.Tx (ShelleyWitnessSigningKey)
-import Cardano.Api.Value (AssetName (..))
+import Cardano.Api.Value (AssetName, mkAssetName)
 import Cardano.CLI.Type.Error.AddressCmdError
 import Cardano.Crypto.Hash (hashToStringAsHex, hashWith)
 import Cardano.Crypto.Hash.SHA256 (SHA256)
@@ -509,7 +509,7 @@ parseToken :: Aeson.Object -> Parser AssetName
 parseToken v = do
   mToken <- v .:? "token"
   case mToken of
-    Just t -> pure $ UnsafeAssetName $ encodeUtf8 t
+    Just t -> mkAssetName $ encodeUtf8 t
     Nothing -> v .: "tokenHex"
 
 instance Aeson.FromJSON FaucetToken where

@@ -178,13 +178,14 @@ handleMintCoins era fs@FaucetState {fsTxQueue} addr fee output_count tokens_per_
   liftIO $ runExceptT $ do
     addressAny <- parseAddress addr
     print addressAny
+    tokenName <- maybe (left $ FaucetWebErrorTodo "Invalid built-in mint token name") pure $ mkAssetName "Testtoken"
     (signedTx, txid) <-
       mintFreshTokens
         era
         fs
         0
         addressAny
-        (UnsafeAssetName "Testtoken")
+        tokenName
         tokens_per_utxo
         output_count
         (Fee $ L.Coin fee)
@@ -470,7 +471,7 @@ handleMetrics FaucetState {fsUtxoTMVar, fsBucketSizes, fsConfig, fsStakeTMVar} =
         where
           L.Coin l = faucetValueToLovelace fv
       tokenAttributes :: FaucetToken -> [Maybe (Text, MetricValue)]
-      tokenAttributes (FaucetToken (AssetId (PolicyId scripthash) (UnsafeAssetName _tokenname), _quant)) =
+      tokenAttributes (FaucetToken (AssetId (PolicyId scripthash) _tokenname, _quant)) =
         [ Just ("policyid", MetricValueStr $ serialiseToRawBytesHexText scripthash)
         -- has escaping issues, T_1\n breaks prometheus
         -- , Just ("tokenname", MetricValueStr $ T.decodeLatin1 tokenname)
