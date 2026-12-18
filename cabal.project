@@ -17,24 +17,18 @@ index-state:
 packages:
   cardano-faucet
 
+-- Match the node's temporary cardano-config 4.0 bounds relaxations.
 allow-newer:
-  -- Copied from cardano-node@leios-main (644be620):
-  -- https://github.com/IntersectMBO/cardano-node/blob/644be6202a64dda12d2d622b90a712af0aeccc6d/cabal.project#L230-L240
-  -- Until ekg-forward is revised for the ouroboros-network 3.0.0.0 release.
-  ekg-forward:network-mux,
-  ekg-forward:ouroboros-network,
-  -- Until cardano-api and cardano-cli admit cardano-config 4.0.
   cardano-api:cardano-config,
   cardano-cli:cardano-config
 
 constraints:
-  -- haskell.nix patch does not work for 1.6.8
+  -- haskell.nix patch does not work for 1.6.8 (matches the pinned cardano-node).
   , any.crypton-x509-system < 1.6.8 || >= 1.7
   , any.proto-lens >= 0.7.1.7
   , any.alfred-margaret < 2.1.1.0 || > 2.1.1.0
   , any.grapesy >= 1.2.1
-  -- ghc-paths 0.1.0.13 switched to build-type: Hooks, which haskell.nix builds
-  -- as a plain Setup.hs that sees both GHC 9.6's Cabal 3.10 and Cabal 3.16.
+  -- Avoid Hooks-based Setup.hs incompatibility with GHC 9.6 / haskell.nix.
   , any.ghc-paths < 0.1.0.13
 
 test-show-details: direct
@@ -50,26 +44,57 @@ package snap-server
 package comonad
   flags: -test-doctests
 
--- Temporary: Leios branches (rc-2026w51) — Dijkstra era support not yet in CHaP releases.
--- Matches the cardano-node pinned by ouroboros-leios rc-2026w51 (leios-main):
+-- Temporary dependencies matching ouroboros-leios rc-2026w51.
+-- W51 changes Dijkstra LocalTxMonitor encoding to preserve phase-2 validity.
 -- https://github.com/IntersectMBO/cardano-node/blob/644be6202a64dda12d2d622b90a712af0aeccc6d/cabal.project
-
--- cardano-keys/release-node-11.3, which builds against cardano-crypto-class 2.7.
+-- Points to cardano-api/release-node-11.3
 source-repository-package
   type: git
-  location: https://github.com/IntersectMBO/cardano-keys
-  tag: 112953f2468104dbdaaf18b6e26725e96a703d35
-  --sha256: sha256-Hbss8IDa9PlE6gyH1R3WcHFtYAol39ZwkfGZHfC2nlo=
+  location: https://github.com/IntersectMBO/cardano-api
+  tag: 3332c734b3e8d185e52bf0299c7395a0d675bf9d
+  --sha256: sha256-4Cu6UoYdLXxSK85V8Bsc58Xw1FJzyDtSVOq3STpx420=
   subdir:
-    cardano-keys
+    cardano-api
+    cardano-rpc
 
+-- Points to cardano-cli/release-node-11.3
+source-repository-package
+  type: git
+  location: https://github.com/IntersectMBO/cardano-cli
+  tag: 45ce29d1003c85a63c9b543fee2b2ee6559ab9d4
+  --sha256: sha256-ukZy6cHMpcEGgFO2Y/5+eq+hkOpNb0dPiEr7/rYJ+0s=
+  subdir:
+    cardano-cli
+
+-- ouroboros-consensus leios-main: main with adaptive endorsements, the fetch
+-- policy and the egress scheduler's fresh bytes
+source-repository-package
+  type: git
+  location: https://github.com/IntersectMBO/ouroboros-consensus
+  tag: ee9649b0d1e10ad522f925ea2f7ec4150e454e88
+  --sha256: sha256-0OxreK4Yk6qKEAOgf0oH2c+UwiU0jdxWdf+G3TXPPUk=
+
+-- cardano-config leios-main: 4.0.0.0 with EgressBudgetMbps and
+-- AdaptiveEndorsements
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/cardano-config
   tag: b63157081759ac8b8cb9108f20e4bf2a8732384f
   --sha256: sha256-WubQet3S8CwtROQduz1SmmilUmNsArWIp0Tlq3715y8=
 
--- master
+-- ouroboros-network leios-main: 3.0.0.0 with the egress scheduler and the
+-- progress driver of the Leios fetch policy
+source-repository-package
+  type: git
+  location: https://github.com/IntersectMBO/ouroboros-network
+  tag: b658ab887dc2f852b71521b53a3aa92d2c8ff3b6
+  --sha256: sha256-oS+YTgjdO9mSPzIuhCJHSEA4NT1FvkmS82cbUlG9lA4=
+  subdir:
+    ouroboros-network
+    cardano-diffusion
+    network-mux
+
+-- Points to cardano-ledger/master
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/cardano-ledger
@@ -89,49 +114,20 @@ source-repository-package
     eras/byron/crypto
     eras/shelley/impl
     eras/shelley/test-suite
+    eras/shelley-ma/test-suite
     eras/mary/impl
     eras/allegra/impl
     eras/alonzo/impl
+    eras/alonzo/test-suite
     eras/babbage/impl
     eras/conway/impl
     eras/dijkstra/impl
 
--- leios-main: 3.0.0.0 with the egress scheduler and the bounded sweep
+-- cardano-keys/release-node-11.3, which builds against cardano-crypto-class 2.7.
+-- Differs from the node's 112953f2, which was rebased away; same tree.
 source-repository-package
   type: git
-  location: https://github.com/IntersectMBO/ouroboros-network
-  tag: b658ab887dc2f852b71521b53a3aa92d2c8ff3b6
-  --sha256: sha256-oS+YTgjdO9mSPzIuhCJHSEA4NT1FvkmS82cbUlG9lA4=
-  subdir:
-    network-mux
-    ouroboros-network
-    cardano-diffusion
-
-source-repository-package
-  type: git
-  location: https://github.com/IntersectMBO/ouroboros-consensus
-  tag: ee9649b0d1e10ad522f925ea2f7ec4150e454e88
-  --sha256: sha256-0OxreK4Yk6qKEAOgf0oH2c+UwiU0jdxWdf+G3TXPPUk=
-
--- v11.3
-source-repository-package
-  type: git
-  location: https://github.com/IntersectMBO/cardano-api
-  tag: 3332c734b3e8d185e52bf0299c7395a0d675bf9d
-  --sha256: sha256-4Cu6UoYdLXxSK85V8Bsc58Xw1FJzyDtSVOq3STpx420=
-  subdir:
-    cardano-api
-    cardano-rpc
-
--- v11.3
-source-repository-package
-  type: git
-  location: https://github.com/IntersectMBO/cardano-cli
-  tag: 45ce29d1003c85a63c9b543fee2b2ee6559ab9d4
-  --sha256: sha256-ukZy6cHMpcEGgFO2Y/5+eq+hkOpNb0dPiEr7/rYJ+0s=
-  subdir:
-    cardano-cli
-
--- IMPORTANT
--- Do NOT add more source-repository-package stanzas here unless they are strictly
--- temporary! Please read the section in CONTRIBUTING about returning dependencies to CHaP.
+  location: https://github.com/IntersectMBO/cardano-keys
+  tag: c10c1136437c798482b53382508548b08df0ce82
+  --sha256: sha256-Hbss8IDa9PlE6gyH1R3WcHFtYAol39ZwkfGZHfC2nlo=
+  subdir: cardano-keys

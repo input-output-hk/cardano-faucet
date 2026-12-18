@@ -178,14 +178,14 @@ handleMintCoins era fs@FaucetState {fsTxQueue} addr fee output_count tokens_per_
   liftIO $ runExceptT $ do
     addressAny <- parseAddress addr
     print addressAny
-    testToken <- mkAssetName "Testtoken"
+    tokenName <- maybe (left $ FaucetWebErrorTodo "Invalid built-in mint token name") pure $ mkAssetName "Testtoken"
     (signedTx, txid) <-
       mintFreshTokens
         era
         fs
         0
         addressAny
-        testToken
+        tokenName
         tokens_per_utxo
         output_count
         (Fee $ L.Coin fee)

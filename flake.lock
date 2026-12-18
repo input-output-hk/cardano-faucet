@@ -6335,13 +6335,13 @@
       "locked": {
         "lastModified": 1797606399,
         "narHash": "sha256-IaTa1fGjW0WJzIcNfk57UCIj64vWDXom1d5Clyi7C8U=",
-        "owner": "input-output-hk",
+        "owner": "ican-group",
         "repo": "hackage.nix",
         "rev": "7e37ca8e1740732e34d362430a3930d58a6fd4f7",
         "type": "github"
       },
       "original": {
-        "owner": "input-output-hk",
+        "owner": "ican-group",
         "repo": "hackage.nix",
         "type": "github"
       }
