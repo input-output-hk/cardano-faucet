@@ -12,15 +12,10 @@ repository cardano-haskell-packages
 
 index-state:
   , hackage.haskell.org 2026-12-17T08:38:45Z
-  , cardano-haskell-packages 2026-12-17T00:55:19Z
+  , cardano-haskell-packages 2026-12-20T09:17:54Z
 
 packages:
   cardano-faucet
-
--- Match the node's temporary cardano-config 4.0 bounds relaxations.
-allow-newer:
-  cardano-api:cardano-config,
-  cardano-cli:cardano-config
 
 constraints:
   -- haskell.nix patch does not work for 1.6.8 (matches the pinned cardano-node).
@@ -44,43 +39,24 @@ package snap-server
 package comonad
   flags: -test-doctests
 
--- Temporary dependencies matching ouroboros-leios rc-2026w51.
--- W51 changes Dijkstra LocalTxMonitor encoding to preserve phase-2 validity.
--- https://github.com/IntersectMBO/cardano-node/blob/644be6202a64dda12d2d622b90a712af0aeccc6d/cabal.project
--- Points to cardano-api/release-node-11.3
-source-repository-package
-  type: git
-  location: https://github.com/IntersectMBO/cardano-api
-  tag: 3332c734b3e8d185e52bf0299c7395a0d675bf9d
-  --sha256: sha256-4Cu6UoYdLXxSK85V8Bsc58Xw1FJzyDtSVOq3STpx420=
-  subdir:
-    cardano-api
-    cardano-rpc
+-- Temporary dependencies matching cardano-node@leios-main, which has released
+-- https://github.com/IntersectMBO/cardano-node/blob/6c6279d492259e0fb53feca5201ba190f14e5571/cabal.project
 
--- Points to cardano-cli/release-node-11.3
-source-repository-package
-  type: git
-  location: https://github.com/IntersectMBO/cardano-cli
-  tag: 45ce29d1003c85a63c9b543fee2b2ee6559ab9d4
-  --sha256: sha256-ukZy6cHMpcEGgFO2Y/5+eq+hkOpNb0dPiEr7/rYJ+0s=
-  subdir:
-    cardano-cli
-
--- ouroboros-consensus leios-main: main with adaptive endorsements, the fetch
+-- ouroboros-consensus leios-main: 6.0.0.0 with adaptive endorsements, the fetch
 -- policy and the egress scheduler's fresh bytes
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/ouroboros-consensus
-  tag: ee9649b0d1e10ad522f925ea2f7ec4150e454e88
-  --sha256: sha256-0OxreK4Yk6qKEAOgf0oH2c+UwiU0jdxWdf+G3TXPPUk=
+  tag: f28dae1aeaebfe08b112039505cf9e5ea772ad3d
+  --sha256: sha256-0t4EuFTy6OG2PAyU3P94uC65eU2BDmTLhr5AMFjcIOQ=
 
--- cardano-config leios-main: 4.0.0.0 with EgressBudgetMbps and
+-- cardano-config leios-main: 4.0.0.1 with EgressBudgetMbps and
 -- AdaptiveEndorsements
 source-repository-package
   type: git
   location: https://github.com/IntersectMBO/cardano-config
-  tag: b63157081759ac8b8cb9108f20e4bf2a8732384f
-  --sha256: sha256-WubQet3S8CwtROQduz1SmmilUmNsArWIp0Tlq3715y8=
+  tag: 8279137768f9efa11fdbd2b0971a0c2db6b4226f
+  --sha256: sha256-pXqT7P0JneYzhcq4Pr2sSxOK+Bh5DTgrz7PruIMGzpE=
 
 -- ouroboros-network leios-main: 3.0.0.0 with the egress scheduler and the
 -- progress driver of the Leios fetch policy
@@ -93,41 +69,3 @@ source-repository-package
     ouroboros-network
     cardano-diffusion
     network-mux
-
--- Points to cardano-ledger/master
-source-repository-package
-  type: git
-  location: https://github.com/IntersectMBO/cardano-ledger
-  tag: 8261c3ff482d0c081d332144a2f8d90ddda480d1
-  --sha256: sha256-Mz1zJUvKqo7tN5RazK+FKE5g2IEYjWbDehfFeD0dXJg=
-  subdir:
-    libs/cardano-data
-    libs/cardano-ledger-api
-    libs/small-steps
-    libs/cardano-ledger-binary
-    libs/cardano-ledger-core
-    libs/cardano-protocol
-    libs/cardano-protocol-tpraos
-    eras/byron/chain/executable-spec
-    eras/byron/ledger/executable-spec
-    eras/byron/ledger/impl
-    eras/byron/crypto
-    eras/shelley/impl
-    eras/shelley/test-suite
-    eras/shelley-ma/test-suite
-    eras/mary/impl
-    eras/allegra/impl
-    eras/alonzo/impl
-    eras/alonzo/test-suite
-    eras/babbage/impl
-    eras/conway/impl
-    eras/dijkstra/impl
-
--- cardano-keys/release-node-11.3, which builds against cardano-crypto-class 2.7.
--- Differs from the node's 112953f2, which was rebased away; same tree.
-source-repository-package
-  type: git
-  location: https://github.com/IntersectMBO/cardano-keys
-  tag: c10c1136437c798482b53382508548b08df0ce82
-  --sha256: sha256-Hbss8IDa9PlE6gyH1R3WcHFtYAol39ZwkfGZHfC2nlo=
-  subdir: cardano-keys

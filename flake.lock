@@ -3456,11 +3456,11 @@
     "chap": {
       "flake": false,
       "locked": {
-        "lastModified": 1797541520,
-        "narHash": "sha256-evbru5c4ZKk67xiecMirCwiiN+S8gqSoNuF0OM0mggo=",
+        "lastModified": 1797791083,
+        "narHash": "sha256-JFlfEABY9ZntHfTng784cC04acEvitKh3c3aAkmNdEc=",
         "owner": "IntersectMBO",
         "repo": "cardano-haskell-packages",
-        "rev": "1426ef76180dad10c265dfe98fc6e4fd9a247107",
+        "rev": "33feb8c98b94c1de98a2f53e0ecd5840a64f271c",
         "type": "github"
       },
       "original": {
